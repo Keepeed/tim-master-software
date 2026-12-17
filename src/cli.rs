@@ -27,12 +27,20 @@ use crate::state::AppState;
 #[command(
     name = "tms_tool",
     version,
-    about = "TIM Master Software — agendamento de MOS por email e emissão de PR. Sem subcomando, abre a interface."
+    about = "TIM Master Software — agendamento de MOS por email, emissão de PR e Controle de VOs. Sem subcomando, abre a interface."
 )]
 pub struct Cli {
     /// Pasta do projeto (padrão: TMS_BASE_DIR ou a pasta do .exe)
     #[arg(long, global = true)]
     pub base_dir: Option<PathBuf>,
+
+    /// Só a interface, para prints: sem robôs, bandeja, autostart, registro nem trava de instância
+    #[arg(long)]
+    pub preview: bool,
+
+    /// Abrir só na bandeja (é assim que o Windows inicia o programa)
+    #[arg(long)]
+    pub hidden: bool,
 
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -205,6 +213,11 @@ pub enum Command {
         #[command(subcommand)]
         action: PrAction,
     },
+    /// Diagnósticos do Controle de VOs e do backup de planilhas (antes `VOControl.exe --parse` etc.).
+    Vo {
+        #[command(subcommand)]
+        action: VoAction,
+    },
     /// Monta tabelas e emails a partir de um export já baixado e grava o HTML.
     BuildEmails {
         #[arg(long)]
@@ -215,6 +228,59 @@ pub enum Command {
         #[arg(long)]
         out: PathBuf,
     },
+}
+
+/// Diagnósticos do Controle de VOs (`tms_tool vo ...`). Só `parse` e `snapshot-test` ficam no
+/// computador; os outros abrem o navegador do robô no ISDP/OneBox de verdade.
+#[derive(Subcommand)]
+pub enum VoAction {
+    /// Lê exports do ISDP num histórico descartável e mostra o que o painel mostraria.
+    Parse {
+        /// Exports (.xlsx); o nome com "Approved" é lido como Change Approval
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Você no ISDP, "Nome 12345678" (padrão: o da config do Controle de VOs)
+        #[arg(long)]
+        me: Option<String>,
+    },
+    /// Uma verificação completa no ISDP, com rastro no stderr. Atualiza o histórico real.
+    CheckTest {
+        /// Mostrar a janela do navegador
+        #[arg(long)]
+        visible: bool,
+    },
+    /// Apaga da lista de exports do ISDP os exports do robô que ficaram para trás. Não cria nenhum.
+    CleanupExports,
+    /// Change Query só pelo número das VOs: exporta, baixa, mostra e apaga o export. Não mexe no histórico.
+    NumbersTest {
+        /// Números separados por vírgula, ex.: 262047,262046
+        numbers: String,
+    },
+    /// Copia uma planilha como o backup faz (com as alterações não salvas do Excel aberto).
+    SnapshotTest { workbook: PathBuf, dest: PathBuf },
+    /// Envia um arquivo a uma pasta do OneBox com a sessão do backup.
+    UploadTest {
+        url: String,
+        file: PathBuf,
+        /// Mostrar a janela do navegador
+        #[arg(long)]
+        visible: bool,
+    },
+}
+
+fn vo_command(action: VoAction) {
+    use crate::vo::diag;
+    match action {
+        VoAction::Parse { files, me } => diag::parse(&files, me),
+        VoAction::CheckTest { visible } => diag::check_test(visible),
+        VoAction::CleanupExports => diag::cleanup_exports(),
+        VoAction::NumbersTest { numbers } => {
+            let nos: Vec<String> = numbers.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            diag::numbers_test(&nos)
+        }
+        VoAction::SnapshotTest { workbook, dest } => diag::snapshot_test(&workbook, &dest),
+        VoAction::UploadTest { url, file, visible } => diag::upload_test(&url, &file, visible),
+    }
 }
 
 /// Blocos supplier → DUs da Emissão de PR.
@@ -575,6 +641,7 @@ pub fn run(base_dir: Option<PathBuf>, command: Command) -> Result<()> {
             log.log(format!("✓ {} linhas no export: {}", rows.len(), file.display()));
         }
         Command::Credentials { action } => credentials_command(action)?,
+        Command::Vo { action } => vo_command(action),
         Command::LoginTest { timeout, target, browser } => {
             login_test_blocking(&browser.export_options(&paths), target.target(), Duration::from_secs(timeout), &log)?;
         }

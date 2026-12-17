@@ -9,19 +9,55 @@ calamine = "0.40.0"
 chromiumoxide = "0.9.1"
 chrono = "0.4.45"
 clap = { version = "4.6.10", features = ["derive"] }
+# Controle de VOs: base64 dos prints/downloads do navegador do robô (já vem com o tungstenite).
+data-encoding = "2.11.1"
 eframe = "0.38.0"
 futures = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+# Controle de VOs: hwnd da janela para a bandeja e o "trazer para frente" (já vem com o eframe).
+raw-window-handle = "0.6.2"
 regex = "1.13.2"
 rfd = "0.18.0"
 rust_xlsxwriter = "0.105.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "fs"] }
+# Controle de VOs: bandeja do Windows. A 0.28 usa o mesmo windows-sys 0.61 que o eframe/winit.
+tray-icon = { version = "0.28.0", default-features = false }
+# Controle de VOs: cliente CDP síncrono dos robôs. Mesma versão (e features) que o chromiumoxide já traz.
+tungstenite = { version = "0.28.0", default-features = false, features = ["handshake"] }
 url = "2.5.9"
-windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant", "Win32_Security_Cryptography", "Win32_System_Console", "Win32_System_Memory"] }
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_Security_Cryptography",
+    "Win32_System_Console",
+    "Win32_System_Memory",
+    # Controle de VOs e backup
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_System_JobObjects",
+    "Win32_System_Time",
+    "Win32_System_Registry",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    "Foundation",
+] }
 # Mesmas features que o calamine e o rust_xlsxwriter já usam (nenhum crate novo).
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# Release: LTO "thin" + strip deixam o .exe bem menor (ver docs/integracao/OTIMIZACAO.md).
+# Sem `panic = "abort"`: o TMS usa `catch_unwind` nas execuções de MOS/PR.
+[profile.release]
+lto = "thin"
+strip = "symbols"

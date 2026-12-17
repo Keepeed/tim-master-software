@@ -5,9 +5,15 @@
 //!
 //! Botões, caixas de marcar, pílulas, etapas e ícones são desenhados aqui (os
 //! do egui não têm as medidas do modelo); campos e listas usam os do egui com
-//! as cores do modelo.
+//! as cores do modelo. As telas do Controle de VOs e do Backup usam os mesmos
+//! tokens e componentes (controle segmentado, chave, etiquetas com ícone).
+//!
+//! Ícones: um só jeito no programa inteiro, a fonte de ícones do Windows
+//! (Segoe Fluent Icons no 11, Segoe MDL2 Assets no 10), via [`Icon`] e
+//! [`paint_icon`]. Sem a fonte, um símbolo Unicode parecido.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{
     self, Align, Align2, Color32, ColorImage, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
@@ -51,9 +57,15 @@ pub const TEXT_HINT: Color32 = hex(0x7A8599);
 pub const ERROR: Color32 = hex(0xF85149);
 pub const WARNING: Color32 = hex(0xD29922);
 /// Borda de campo com o mouse em cima.
-const BORDER_HOVER: Color32 = hex(0x3A4766);
+pub const BORDER_HOVER: Color32 = hex(0x3A4766);
 /// Anel de 4 px em volta da etapa ativa: `accent` a 18%.
 const FOCUS_RING: Color32 = Color32::from_rgba_unmultiplied_const(47, 129, 247, 46);
+/// Item escolhido (lista, segmento, etapa do fluxo): o azul de seleção do modelo.
+pub const SELECTED_BG: Color32 = hex(0x1F3B66);
+/// Linha de tabela com o mouse em cima.
+pub const ROW_HOVER: Color32 = hex(0x152036);
+/// Botão principal pressionado / tom escuro do azul.
+pub const ACCENT_DEEP: Color32 = hex(0x1F6FE0);
 
 pub const RADIUS_CARD: u8 = 8;
 pub const RADIUS: u8 = 6;
@@ -139,7 +151,25 @@ pub fn setup_fonts(ctx: &Context) {
     fonts.families.insert(family("inter-700"), chain("inter-700", &egui_prop));
     fonts.families.insert(family("mono-500"), chain("mono-500", &egui_mono));
     fonts.families.insert(family("title"), chain("title-800", &egui_prop));
+    // Ícones: a fonte do sistema primeiro; sem ela, os símbolos Unicode de `Icon::fallback`.
+    let fonts_dir = windir.join("Fonts");
+    let icon_bytes = ["SegoeIcons.ttf", "segmdl2.ttf"].iter().find_map(|n| std::fs::read(fonts_dir.join(n)).ok());
+    let mut icons = Vec::new();
+    if let Some(bytes) = icon_bytes {
+        fonts.font_data.insert("icons".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        icons.push("icons".to_owned());
+        ICON_FONT.store(true, Ordering::Relaxed);
+    }
+    fonts.families.insert(family("icons"), icons.into_iter().chain(chain("inter-400", &egui_prop)).collect());
     ctx.set_fonts(fonts);
+}
+
+/// A fonte de ícones do Windows foi carregada.
+static ICON_FONT: AtomicBool = AtomicBool::new(false);
+
+/// Fonte dos ícones ([`Icon`]).
+pub fn icon_font(size: f32) -> FontId {
+    FontId::new(size, family("icons"))
 }
 
 pub fn setup_style(ctx: &Context) {
@@ -522,36 +552,127 @@ pub fn paint_spinner(p: &Painter, center: Pos2, radius: f32, time: f64, color: C
     p.add(Shape::line(points, Stroke::new(2.0, color)));
 }
 
+/// Ícones do programa (glifos da fonte de ícones do Windows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
     Folder,
+    FolderOpen,
     Trash,
     Close,
+    Check,
+    Warn,
+    Error,
+    Info,
+    Flag,
+    Pause,
+    Play,
+    Download,
+    Upload,
+    Open,
+    Copy,
+    Doc,
+    More,
+    Sync,
+    Clock,
+    Link,
+    ChevronRight,
+    Search,
 }
 
-/// Ícone em traço simples, centrado em `c`, com `size` px de lado.
-pub fn paint_icon(p: &Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
-    let s = size / 15.0;
-    let pt = |x: f32, y: f32| c + vec2(x * s, y * s);
-    let stroke = Stroke::new(1.4, color);
-    match icon {
-        Icon::Folder => {
-            let pts = vec![pt(-7.0, -5.0), pt(-2.5, -5.0), pt(-1.0, -3.2), pt(7.0, -3.2), pt(7.0, 5.0), pt(-7.0, 5.0)];
-            p.add(Shape::closed_line(pts, stroke));
-            p.line_segment([pt(-7.0, -1.2), pt(7.0, -1.2)], stroke);
-        }
-        Icon::Trash => {
-            p.line_segment([pt(-6.5, -4.5), pt(6.5, -4.5)], stroke);
-            p.add(Shape::line(vec![pt(-2.2, -4.5), pt(-2.2, -6.5), pt(2.2, -6.5), pt(2.2, -4.5)], stroke));
-            p.add(Shape::line(vec![pt(-5.0, -4.5), pt(-4.2, 6.5), pt(4.2, 6.5), pt(5.0, -4.5)], stroke));
-            p.line_segment([pt(-1.4, -1.8), pt(-1.4, 3.8)], stroke);
-            p.line_segment([pt(1.4, -1.8), pt(1.4, 3.8)], stroke);
-        }
-        Icon::Close => {
-            p.line_segment([pt(-4.5, -4.5), pt(4.5, 4.5)], stroke);
-            p.line_segment([pt(4.5, -4.5), pt(-4.5, 4.5)], stroke);
+impl Icon {
+    /// Código do glifo na Segoe Fluent Icons / Segoe MDL2 Assets.
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Icon::Folder => "\u{E8B7}",
+            Icon::FolderOpen => "\u{E838}",
+            Icon::Trash => "\u{E74D}",
+            Icon::Close => "\u{E711}",
+            Icon::Check => "\u{E73E}",
+            Icon::Warn => "\u{E7BA}",
+            Icon::Error => "\u{E783}",
+            Icon::Info => "\u{E946}",
+            Icon::Flag => "\u{E7C1}",
+            Icon::Pause => "\u{E769}",
+            Icon::Play => "\u{E768}",
+            Icon::Download => "\u{E896}",
+            Icon::Upload => "\u{E898}",
+            Icon::Open => "\u{E8A7}",
+            Icon::Copy => "\u{E8C8}",
+            Icon::Doc => "\u{E8A5}",
+            Icon::More => "\u{E712}",
+            Icon::Sync => "\u{E895}",
+            Icon::Clock => "\u{E823}",
+            Icon::Link => "\u{E71B}",
+            Icon::ChevronRight => "\u{E76C}",
+            Icon::Search => "\u{E721}",
         }
     }
+
+    /// Símbolo Unicode parecido, para quando a fonte de ícones não existe.
+    fn fallback(self) -> &'static str {
+        match self {
+            Icon::Folder | Icon::FolderOpen => "▭",
+            Icon::Trash => "🗑",
+            Icon::Close => "✕",
+            Icon::Check => "✓",
+            Icon::Warn => "⚠",
+            Icon::Error => "⊗",
+            Icon::Info => "ℹ",
+            Icon::Flag => "⚑",
+            Icon::Pause => "⏸",
+            Icon::Play => "▶",
+            Icon::Download => "⬇",
+            Icon::Upload => "⬆",
+            Icon::Open => "↗",
+            Icon::Copy => "⧉",
+            Icon::Doc => "▤",
+            Icon::More => "⋯",
+            Icon::Sync => "⟳",
+            Icon::Clock => "◷",
+            Icon::Link => "⛓",
+            Icon::ChevronRight => "›",
+            Icon::Search => "⌕",
+        }
+    }
+
+    /// Texto a desenhar com [`icon_font`].
+    pub fn text(self) -> &'static str {
+        if ICON_FONT.load(Ordering::Relaxed) { self.glyph() } else { self.fallback() }
+    }
+}
+
+/// Ícone centrado em `c`, com `size` px de altura. Devolve o retângulo da tinta.
+/// Pausar e retomar são desenhados cheios (na Segoe Fluent eles são só contorno e, pequenos,
+/// parecem duas caixas vazias); os outros vêm da fonte de ícones.
+pub fn paint_icon(p: &Painter, icon: Icon, c: Pos2, size: f32, color: Color32) -> Rect {
+    match icon {
+        Icon::Pause => {
+            let (h, w, gap) = ((size * 0.78).round(), (size * 0.24).round().max(2.0), (size * 0.22).round().max(2.0));
+            let left = Rect::from_min_size(pos2(c.x - gap / 2.0 - w, c.y - h / 2.0), vec2(w, h));
+            let right = left.translate(vec2(w + gap, 0.0));
+            p.rect_filled(left, CornerRadius::same(1), color);
+            p.rect_filled(right, CornerRadius::same(1), color);
+            left.union(right)
+        }
+        Icon::Play => {
+            let h = (size * 0.8).round();
+            let w = h * 0.82;
+            let (l, t) = (c.x - w * 0.42, c.y - h / 2.0);
+            let pts = vec![pos2(l, t), pos2(l + w, c.y), pos2(l, t + h)];
+            p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+            Rect::from_min_size(pos2(l, t), vec2(w, h))
+        }
+        _ => p.text(c, Align2::CENTER_CENTER, icon.text(), icon_font(size), color),
+    }
+}
+
+/// Ícone solto no fluxo do layout (quadrado de `size` + 2).
+pub fn icon(ui: &mut Ui, icon: Icon, size: f32, color: Color32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(size + 2.0, size + 2.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        paint_icon(ui.painter(), icon, rect.center(), size, color);
+    }
+    resp
 }
 
 /// Botão quadrado de ícone (fundo de botão padrão). A lixeira fica vermelha com o mouse em cima.
@@ -569,10 +690,234 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, side: f32, tip: &str) -> Response {
             (_, true) => TEXT_PRIMARY,
             _ => TEXT_MUTED,
         };
-        let size = if side <= 24.0 { 13.0 } else { 15.0 };
+        let size = if side <= 24.0 { 12.0 } else if side <= 28.0 { 13.0 } else { 14.0 };
         paint_icon(p, icon, rect.center(), size, color.gamma_multiply(a));
     }
     if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
+}
+
+/// Botão com ícone e texto (largura do conteúdo + 12 de cada lado). `Kind::Default`
+/// com ícone de lixeira fica vermelho com o mouse em cima; `Kind::Outline` é o azul.
+pub fn icon_text_button(ui: &mut Ui, icon: Icon, text: &str, kind: Kind, height: f32, font_size: f32) -> Response {
+    let f = medium(font_size);
+    let g = ui.painter().layout_no_wrap(text.to_owned(), f.clone(), Color32::WHITE);
+    let isz = (font_size + 0.5).round();
+    let w = 12.0 + isz + 7.0 + g.size().x + 12.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w.ceil(), height), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let enabled = ui.is_enabled();
+        let hover = resp.hovered() && enabled;
+        let a = if enabled { 1.0 } else { 0.5 };
+        let (fill, stroke, fg) = match kind {
+            Kind::Default => (BG_BUTTON, BORDER_BUTTON, TEXT_INPUT),
+            Kind::Primary => (ACCENT, ACCENT, Color32::WHITE),
+            Kind::Outline => (Color32::TRANSPARENT, ACCENT, ACCENT_TEXT),
+            Kind::Danger => (ERROR, ERROR, Color32::WHITE),
+        };
+        let fill = match (kind, hover) {
+            (Kind::Outline, true) => ACCENT.gamma_multiply(0.14),
+            (_, true) => lighten(fill, 0.08),
+            _ => fill,
+        };
+        let icolor = match (kind, icon, hover) {
+            (Kind::Default, Icon::Trash, true) => ERROR,
+            (Kind::Default, _, _) => TEXT_LABEL,
+            _ => fg,
+        };
+        let p = ui.painter();
+        p.rect(rect, CornerRadius::same(RADIUS), fill.gamma_multiply(a), Stroke::new(1.0, stroke.gamma_multiply(a)), StrokeKind::Inside);
+        let x = rect.left() + 12.0;
+        paint_icon(p, icon, pos2(x + isz / 2.0, rect.center().y), isz, icolor.gamma_multiply(a));
+        p.galley(pos2(x + isz + 7.0, rect.center().y - g.size().y / 2.0), g, fg.gamma_multiply(a));
+    }
+    resp
+}
+
+/// Link de ação discreto: ícone e texto, sublinhado com o mouse em cima (ações
+/// secundárias dentro de cards: "Abrir no ISDP", "Pasta do histórico").
+pub fn link(ui: &mut Ui, icon: Icon, text: &str) -> Response {
+    let g = ui.painter().layout_no_wrap(text.to_owned(), medium(12.5), Color32::WHITE);
+    let size = vec2(18.0 + g.size().x, g.size().y.max(18.0) + 6.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hover = resp.hovered() && ui.is_enabled();
+        let color = if hover { TEXT_PRIMARY } else { ACCENT_TEXT };
+        let p = ui.painter();
+        paint_icon(p, icon, pos2(rect.left() + 6.5, rect.center().y), 12.5, color);
+        let tp = pos2(rect.left() + 18.0, rect.center().y - g.size().y / 2.0);
+        let w = g.size().x;
+        let h = g.size().y;
+        p.galley_with_override_text_color(tp, g, color);
+        if hover {
+            p.hline(tp.x..=tp.x + w, tp.y + h + 0.5, Stroke::new(1.0, color));
+        }
+    }
+    if ui.is_enabled() { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+// ── Controle segmentado, chave, etiqueta com ícone ──
+
+/// Um segmento: valor, rótulo e um número opcional à direita (contagem).
+pub struct Segment<'a, T> {
+    pub value: T,
+    pub label: &'a str,
+    pub count: Option<usize>,
+    pub enabled: bool,
+}
+
+impl<'a, T> Segment<'a, T> {
+    pub fn new(value: T, label: &'a str) -> Self {
+        Self { value, label, count: None, enabled: true }
+    }
+    pub fn count(mut self, n: usize) -> Self {
+        self.count = Some(n);
+        self
+    }
+    pub fn enabled(mut self, on: bool) -> Self {
+        self.enabled = on;
+        self
+    }
+}
+
+/// Altura do controle segmentado.
+pub const SEGMENTED_H: f32 = 32.0;
+
+/// Controle segmentado com a cara de campo (fundo e borda de campo, 32 px): o
+/// segmento escolhido ganha o azul de seleção. Devolve true quando o valor mudou.
+pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, segments: &[Segment<'_, T>]) -> bool {
+    let p = ui.painter().clone();
+    let pad = 3.0;
+    let widths: Vec<(f32, Option<Arc<egui::Galley>>, Arc<egui::Galley>)> = segments
+        .iter()
+        .map(|s| {
+            let sel = *value == s.value;
+            let g = p.layout_no_wrap(s.label.to_owned(), if sel { semibold(12.5) } else { medium(12.5) }, Color32::WHITE);
+            let c = s.count.map(|n| p.layout_no_wrap(n.to_string(), mono_medium(12.0), Color32::WHITE));
+            let w = 12.0 + g.size().x + c.as_ref().map_or(0.0, |c| 7.0 + c.size().x) + 12.0;
+            (w.ceil(), c, g)
+        })
+        .collect();
+    let total = widths.iter().map(|w| w.0).sum::<f32>() + 2.0 * pad + 2.0 * (segments.len().saturating_sub(1)) as f32;
+    // O id de cada segmento sai do id automático do trilho: dois controles na mesma tela não colidem.
+    let (rect, track) = ui.allocate_exact_size(vec2(total, SEGMENTED_H), Sense::hover());
+    p.rect(rect, CornerRadius::same(RADIUS), BG_INPUT, Stroke::new(1.0, BORDER_INPUT), StrokeKind::Inside);
+    let mut x = rect.left() + pad;
+    let mut changed = false;
+    for (i, (s, (w, count, g))) in segments.iter().zip(widths).enumerate() {
+        let r = Rect::from_min_size(pos2(x, rect.top() + pad), vec2(w, SEGMENTED_H - 2.0 * pad));
+        let sense = if s.enabled { Sense::click() } else { Sense::hover() };
+        let resp = ui.interact(r, track.id.with(("segment", i)), sense);
+        let sel = *value == s.value;
+        let fill = if sel {
+            SELECTED_BG
+        } else if s.enabled && resp.hovered() {
+            BG_BUTTON
+        } else {
+            Color32::TRANSPARENT
+        };
+        p.rect_filled(r, CornerRadius::same(4), fill);
+        let fg = if !s.enabled {
+            TEXT_HINT.gamma_multiply(0.7)
+        } else if sel {
+            TEXT_PRIMARY
+        } else if resp.hovered() {
+            TEXT_BODY
+        } else {
+            TEXT_LABEL
+        };
+        let gy = r.center().y - g.size().y / 2.0;
+        let gw = g.size().x;
+        p.galley_with_override_text_color(pos2(r.left() + 12.0, gy), g, fg);
+        if let Some(c) = count {
+            let cc = if sel { ACCENT_TEXT } else { TEXT_MUTED };
+            p.galley_with_override_text_color(pos2(r.left() + 12.0 + gw + 7.0, r.center().y - c.size().y / 2.0), c, cc);
+        }
+        if s.enabled && resp.clicked() && !sel {
+            *value = s.value;
+            changed = true;
+        }
+        if s.enabled {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        x += w + 2.0;
+    }
+    changed
+}
+
+/// Chave liga/desliga (36×20): trilho azul ligado, cinza desligado. Ajustes que valem na hora.
+pub fn switch(ui: &mut Ui, on: &mut bool) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    if ui.is_rect_visible(rect) {
+        let enabled = ui.is_enabled();
+        let a = if enabled { 1.0 } else { 0.5 };
+        let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
+        let hover = resp.hovered() && enabled;
+        let track = BORDER_BUTTON.lerp_to_gamma(ACCENT, t);
+        let track = if hover { lighten(track, 0.08) } else { track };
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(10), track.gamma_multiply(a));
+        let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, t);
+        p.circle_filled(pos2(x, rect.center().y), 7.0, Color32::WHITE.gamma_multiply(a));
+    }
+    if ui.is_enabled() { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
+}
+
+/// Etiqueta de situação: ícone e texto na cor, sobre o mesmo tom translúcido.
+/// A cor de situação nunca vem sozinha: sempre com o ícone e o rótulo.
+pub fn tag_icon(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> Response {
+    let g = ui.painter().layout_no_wrap(text.to_owned(), medium(12.0), color);
+    let size = vec2(8.0 + 12.0 + 5.0 + g.size().x + 9.0, g.size().y + 6.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+    p.rect(rect, CornerRadius::same(RADIUS), color.gamma_multiply(0.12), Stroke::new(1.0, color.gamma_multiply(0.45)), StrokeKind::Inside);
+    paint_icon(p, icon, pos2(rect.left() + 14.0, rect.center().y), 11.0, color);
+    p.galley(pos2(rect.left() + 25.0, rect.center().y - g.size().y / 2.0), g, color);
+    resp
+}
+
+/// Card como `Frame` (conteúdo no fluxo do egui): fundo, borda de 1 px e raio do modelo.
+pub fn card_frame(margin: i8) -> Frame {
+    Frame::new()
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, BORDER_CARD))
+        .corner_radius(CornerRadius::same(RADIUS_CARD))
+        .inner_margin(Margin::same(margin))
+}
+
+/// Card num retângulo já reservado; o conteúdo vai numa Ui filha com `pad` de margem.
+pub fn card_ui<R>(ui: &mut Ui, rect: Rect, pad: Vec2, add: impl FnOnce(&mut Ui) -> R) -> R {
+    paint_card(ui.painter(), rect);
+    let mut c = child_ui(ui, rect.shrink2(pad), Layout::top_down(Align::Min));
+    add(&mut c)
+}
+
+// ── Diálogos ──
+
+pub fn modal_frame() -> Frame {
+    Frame::new()
+        .fill(BG_CARD)
+        .stroke(Stroke::new(1.0, BORDER_CARD))
+        .corner_radius(CornerRadius::same(RADIUS_CARD))
+        .inner_margin(Margin::same(20))
+}
+
+pub fn modal_title(ui: &mut Ui, text: &str, color: Color32) {
+    ui.label(RichText::new(text).font(semibold(16.0)).color(color));
+    ui.add_space(4.0);
+}
+
+pub fn modal_body(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).font(font(13.0)).color(TEXT_BODY));
+}
+
+/// Botão dos diálogos: 32 de altura, no mínimo 96 de largura.
+pub fn modal_button(ui: &mut Ui, text: &str, kind: Kind) -> Response {
+    let w = ui.painter().layout_no_wrap(text.to_owned(), medium(13.0), Color32::WHITE).size().x + 28.0;
+    button(ui, text, kind, vec2(w.max(96.0).ceil(), FIELD_H), 13.0)
 }
 
 // ── Caixa de marcar, pílula, KPI, etapas, barras ──

@@ -1,15 +1,18 @@
 //! Tela principal do TIM Master Software (visual "Modelo G", ver `theme`):
-//! barra superior com as abas, três colunas (configuração | aba | log) e o
-//! rodapé com o estado da execução.
-//! - Agendamento de MOS (porte da GUI Tkinter de tms_tool_gui.py): gráfico
-//!   "MOS Plan" das DUs por data e blocos de supplier;
-//! - Emissão de PR (porte do automation-tool): ver `pr_tab`.
+//! barra superior com as abas, a área da aba e o rodapé com o estado da execução.
+//! - Agendamento de MOS (porte da GUI Tkinter de tms_tool_gui.py): três colunas
+//!   (configuração | gráfico "MOS Plan" e blocos de supplier | log);
+//! - Emissão de PR (porte do automation-tool): mesmas colunas, ver `pr_tab`;
+//! - Controle de VOs e Backup (antes o VOControl.exe): largura inteira, com a
+//!   barra secundária de páginas, situação do robô e ação principal (`crate::vo::app`).
 //!
-//! Só uma execução por vez, em qualquer aba.
+//! Só uma execução de MOS/PR por vez; os robôs de VOs e de backup rodam à parte.
+//! O X esconde a janela na bandeja (os robôs continuam); "Sair" da bandeja encerra.
 
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -21,9 +24,9 @@ use eframe::egui::{
 
 use super::pr_tab::{self, ACTIONS_H, KPI_W, PrTab};
 use super::theme::{
-    self, ACCENT, ACCENT_TEXT, BG_APP, BG_BAR, BG_CARD, BG_CARD_SUB, BG_LOG, BORDER_BUTTON, BORDER_CARD, Bar, ERROR, FIELD_H, Icon,
-    KPI_H, Kind, SUCCESS, StepState, TEXT_BODY, TEXT_HINT, TEXT_LABEL, TEXT_MUTED, TEXT_PRIMARY, Theme, WARNING, font, medium,
-    mono, semibold,
+    self, ACCENT, ACCENT_DEEP, ACCENT_TEXT, BG_APP, BG_BAR, BG_CARD_SUB, BG_LOG, BORDER_BUTTON, BORDER_CARD, Bar, ERROR, FIELD_H, Icon, KPI_H,
+    Kind, SUCCESS, StepState, TEXT_BODY, TEXT_HINT, TEXT_LABEL, TEXT_MUTED, TEXT_PRIMARY, Theme, WARNING, font, medium, mono,
+    mono_medium, modal_body, modal_button, modal_frame, modal_title, semibold,
 };
 use crate::config::{Paths, default_base_dir, default_chrome_path};
 use crate::contacts::{Contacts, Resolved};
@@ -34,6 +37,7 @@ use crate::pr::dus::Plan;
 use crate::pr::{PrOptions, PrResult};
 use crate::state::{AppState, SupplierState};
 use crate::table::parse_br_date;
+use crate::vo::app::{CREDIT, PreviewPage, Section, VoUi};
 
 /// Espera pelo login manual no "Testar Login" (o export usa 120 s, como o Python).
 const LOGIN_TEST_TIMEOUT: Duration = Duration::from_secs(300);
@@ -87,6 +91,30 @@ enum Msg {
 enum Tab {
     Mos,
     Pr,
+    /// Controle de VOs (Painel, Análises, Ajustes).
+    Vo,
+    /// Backup das planilhas no OneBox (e os mesmos Ajustes).
+    Backup,
+}
+
+impl Tab {
+    fn from_state(s: &str) -> Self {
+        match s {
+            "pr" => Tab::Pr,
+            "vo" => Tab::Vo,
+            "backup" => Tab::Backup,
+            _ => Tab::Mos,
+        }
+    }
+
+    fn state(self) -> &'static str {
+        match self {
+            Tab::Mos => "mos",
+            Tab::Pr => "pr",
+            Tab::Vo => "vo",
+            Tab::Backup => "backup",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,7 +136,8 @@ struct Status {
 struct Modal {
     title: String,
     body: String,
-    error: bool,
+    /// Cor do título (vermelho nos erros).
+    color: Color32,
 }
 
 /// Execução esperando a confirmação do passo ISDP.
@@ -173,13 +202,34 @@ pub struct TmsApp {
     confirm_clear: Option<Tab>,
     confirm_close: bool,
     force_close: bool,
+    /// Telas do Controle de VOs e do Backup (None só nos testes de layout de MOS/PR).
+    vo: Option<VoUi>,
+    /// Janela nativa (0 fora do Windows), para esconder na bandeja.
+    hwnd: isize,
+    /// `--preview`: só a interface; nada é executado nem gravado.
+    preview: bool,
+    /// "Sair" confirmado: o próximo pedido de fechar fecha de verdade.
+    quitting: bool,
 }
 
 impl TmsApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, base_override: Option<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, base_override: Option<PathBuf>, vo: VoUi, hwnd: isize) -> Self {
         theme::setup_fonts(&cc.egui_ctx);
         theme::setup_style(&cc.egui_ctx);
-        Self::with_state(&cc.egui_ctx, AppState::load(), base_override, crate::credentials::load())
+        let mut app = Self::with_state(&cc.egui_ctx, AppState::load(), base_override, crate::credentials::load());
+        app.vo = Some(vo);
+        app.hwnd = hwnd;
+        app.preview = crate::vo::is_preview();
+        if app.preview {
+            match crate::vo::app::preview_page() {
+                Some(PreviewPage::Mos) => app.tab = Tab::Mos,
+                Some(PreviewPage::Pr) => app.tab = Tab::Pr,
+                Some(PreviewPage::Vo(Section::Vos, _)) => app.tab = Tab::Vo,
+                Some(PreviewPage::Vo(Section::Backup, _)) => app.tab = Tab::Backup,
+                None => {}
+            }
+        }
+        app
     }
 
     /// App a partir de um estado já lido (os testes de layout montam o seu).
@@ -194,7 +244,7 @@ impl TmsApp {
         let pr = PrTab::new(&state.pr, &username);
         let mut app = Self {
             theme: Theme::new(ctx),
-            tab: if state.tab == "pr" { Tab::Pr } else { Tab::Mos },
+            tab: Tab::from_state(&state.tab),
             pr,
             pending_pr: None,
             show_pr_result: false,
@@ -224,6 +274,10 @@ impl TmsApp {
             confirm_clear: None,
             confirm_close: false,
             force_close: false,
+            vo: None,
+            hwnd: 0,
+            preview: false,
+            quitting: false,
         };
         for s in &state.suppliers {
             let text = s.du_lines.iter().map(|(du, dt)| format!("{du} {dt}").trim().to_string()).collect::<Vec<_>>().join("\n");
@@ -249,6 +303,23 @@ impl TmsApp {
 
     fn is_running(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// A aba que aparece: sem as telas de VOs (testes), as abas delas viram a de MOS.
+    fn shown_tab(&self) -> Tab {
+        match self.tab {
+            Tab::Vo | Tab::Backup if self.vo.is_none() => Tab::Mos,
+            t => t,
+        }
+    }
+
+    /// No `--preview` nada é executado: avisa e devolve true.
+    fn preview_blocked(&mut self) -> bool {
+        if self.preview {
+            let body = "Prévia: nada é executado nesta janela (sem e-mails, ISDP, WSD, E2E nem login).";
+            self.modal = Some(Modal { title: "Prévia".into(), body: body.into(), color: ACCENT_TEXT });
+        }
+        self.preview
     }
 
     /// Total de etapas da execução atual (ou da última).
@@ -382,6 +453,9 @@ impl TmsApp {
     // ── Execução em segundo plano ──
 
     fn spawn(&mut self, ctx: &Context, job: Job, work: impl FnOnce(&Logger) -> anyhow::Result<String> + Send + 'static) {
+        if self.preview_blocked() {
+            return;
+        }
         let tx = self.tx.clone();
         let log_tx = self.tx.clone();
         let log_ctx = ctx.clone();
@@ -423,7 +497,7 @@ impl TmsApp {
                         Ok(summary) => {
                             self.outcome = Outcome::Ok;
                             if job == Job::LoginTest {
-                                self.modal = Some(Modal { title: "Login OK".into(), body: summary, error: false });
+                                self.modal = Some(Modal { title: "Login OK".into(), body: summary, color: SUCCESS });
                             }
                             if job == Job::Pr {
                                 self.show_pr_result = true;
@@ -447,7 +521,7 @@ impl TmsApp {
     }
 
     fn show_error(&mut self, title: &str, body: &str) {
-        self.modal = Some(Modal { title: title.into(), body: body.into(), error: true });
+        self.modal = Some(Modal { title: title.into(), body: body.into(), color: ERROR });
     }
 
     fn export_options(&self, paths: &Paths) -> ExportOptions {
@@ -480,6 +554,9 @@ impl TmsApp {
     }
 
     fn start_pipeline(&mut self, ctx: &Context) {
+        if self.preview_blocked() {
+            return;
+        }
         let base = PathBuf::from(self.base_dir.trim());
         if !base.is_dir() {
             self.show_error("Pasta do projeto não encontrada", &format!("Verifique a pasta: {}", base.display()));
@@ -580,6 +657,9 @@ impl TmsApp {
 
     /// Confere tudo antes de abrir o navegador e pede confirmação.
     fn start_pr(&mut self) {
+        if self.preview_blocked() {
+            return;
+        }
         let v = self.pr.validation();
         let Some(plan) = v.plan else {
             self.show_error("Confira os suppliers e DUs", &v.errors.join("\n"));
@@ -618,6 +698,9 @@ impl TmsApp {
     }
 
     fn start_login_test(&mut self, ctx: &Context) {
+        if self.preview_blocked() {
+            return;
+        }
         let base = PathBuf::from(self.base_dir.trim());
         if !base.is_dir() {
             self.show_error("Pasta do projeto não encontrada", &format!("Verifique a pasta: {}", base.display()));
@@ -648,6 +731,9 @@ impl TmsApp {
     // ── Estado salvo ──
 
     fn save_state(&self) {
+        if self.preview {
+            return;
+        }
         let state = AppState {
             base_dir: self.base_dir.trim().to_string(),
             chrome_path: self.chrome_path.trim().to_string(),
@@ -663,7 +749,7 @@ impl TmsApp {
             auto_export: self.auto_export,
             headless: self.headless,
             isdp: self.isdp,
-            tab: if self.tab == Tab::Pr { "pr" } else { "mos" }.to_string(),
+            tab: self.tab.state().to_string(),
             pr: self.pr.to_state(),
         };
         let _ = state.save();
@@ -671,6 +757,10 @@ impl TmsApp {
 
     /// Ao fechar (como o `_on_close` do Python): credenciais conforme "Lembrar" e estado da tela.
     fn on_close(&mut self) {
+        if self.preview {
+            // Prévia: não mexe nas credenciais nem no estado salvos.
+            return;
+        }
         if self.remember {
             if !self.username.trim().is_empty() && !self.password.is_empty() {
                 let _ = crate::credentials::save(self.username.trim(), &self.password);
@@ -681,14 +771,30 @@ impl TmsApp {
         self.save_state();
     }
 
+    /// Fechar: o X esconde na bandeja (os robôs continuam); "Sair" da bandeja encerra,
+    /// pedindo confirmação se houver execução de MOS/PR. No preview (sem bandeja) o X fecha.
     fn handle_close(&mut self, ctx: &Context) {
-        if ctx.input(|i| i.viewport().close_requested()) {
+        if crate::vo::QUIT_REQUESTED.swap(false, Ordering::SeqCst) {
             if self.is_running() && !self.force_close {
-                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.confirm_close = true;
             } else {
-                self.on_close();
+                self.quitting = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
             }
+        }
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let to_tray = !self.preview && self.vo.is_some() && self.hwnd != 0;
+        if to_tray && !self.quitting && !self.force_close {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.save_state();
+            crate::vo::sys::hide_window(self.hwnd);
+        } else if self.is_running() && !self.force_close {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.confirm_close = true;
+        } else {
+            self.on_close();
         }
     }
 
@@ -713,13 +819,37 @@ impl TmsApp {
         x += title_w + 28.0;
 
         let busy = self.running.map(|(job, _)| job);
-        for (tab, label) in [(Tab::Mos, "Agendamento de MOS"), (Tab::Pr, "Emissão de PR")] {
-            let on = self.tab == tab;
+        let badges = self.vo.as_ref().map(|v| v.badges());
+        let mut tabs = vec![(Tab::Mos, "Agendamento de MOS"), (Tab::Pr, "Emissão de PR")];
+        if self.vo.is_some() {
+            tabs.extend([(Tab::Vo, "Controle de VOs"), (Tab::Backup, "Backup")]);
+        }
+        let shown = self.shown_tab();
+        for (tab, label) in tabs {
+            let on = shown == tab;
             let g = p.layout_no_wrap(label.to_owned(), if on { semibold(13.0) } else { medium(13.0) }, Color32::WHITE);
             // Ponto azul na aba que está executando, quando ela não é a aberta.
             let running_here = matches!((busy, tab), (Some(Job::Pipeline), Tab::Mos) | (Some(Job::Pr), Tab::Pr));
-            let dot = if running_here && !on { 12.0 } else { 0.0 };
-            let r = Rect::from_min_max(pos2(x, rect.top()), pos2(x + g.size().x + 28.0 + dot, rect.bottom()));
+            let dot = running_here && !on;
+            // Avisos da aba: VOs com você (número) e atenção (ícone com a cor da situação).
+            let (count, warn) = match (tab, &badges) {
+                (Tab::Vo, Some(b)) => (b.with_me, b.vos.clone()),
+                (Tab::Backup, Some(b)) => (0, b.backup.clone()),
+                _ => (0, None),
+            };
+            let count_g = (count > 0).then(|| p.layout_no_wrap(count.to_string(), mono_medium(11.0), TEXT_PRIMARY));
+            let count_w = count_g.as_ref().map_or(0.0, |c| (c.size().x + 12.0).max(20.0));
+            let mut extra = 0.0;
+            if dot {
+                extra += 12.0;
+            }
+            if count_g.is_some() {
+                extra += 8.0 + count_w;
+            }
+            if warn.is_some() {
+                extra += 8.0 + 14.0;
+            }
+            let r = Rect::from_min_max(pos2(x, rect.top()), pos2(x + g.size().x + 28.0 + extra, rect.bottom()));
             let resp = ui.interact(r, theme::id(("tab", label)), Sense::click());
             let color = if on {
                 TEXT_PRIMARY
@@ -730,12 +860,27 @@ impl TmsApp {
             };
             let gw = g.size().x;
             p.galley_with_override_text_color(pos2(r.left() + 14.0, cy - g.size().y / 2.0), g, color);
-            if dot > 0.0 {
-                p.circle_filled(pos2(r.left() + 14.0 + gw + 9.0, cy), 3.0, ACCENT);
+            let mut bx = r.left() + 14.0 + gw;
+            if dot {
+                p.circle_filled(pos2(bx + 9.0, cy), 3.0, ACCENT);
+                bx += 12.0;
+            }
+            let mut tip = Vec::new();
+            if let Some(cg) = count_g {
+                let pill = Rect::from_min_size(pos2(bx + 8.0, cy - 9.0), vec2(count_w, 18.0));
+                p.rect_filled(pill, CornerRadius::same(9), ACCENT_DEEP);
+                p.galley(pos2(pill.center().x - cg.size().x / 2.0, pill.center().y - cg.size().y / 2.0), cg, TEXT_PRIMARY);
+                bx = pill.right();
+                tip.push(if count == 1 { "1 VO aberta com você".to_string() } else { format!("{count} VOs abertas com você") });
+            }
+            if let Some((wc, wt)) = &warn {
+                theme::paint_icon(&p, Icon::Warn, pos2(bx + 8.0 + 7.0, cy), 13.0, *wc);
+                tip.push(wt.clone());
             }
             if on {
                 p.rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - 2.0), r.max), CornerRadius::ZERO, ACCENT);
             }
+            let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip.join("\n")) };
             if resp.clicked() {
                 self.tab = tab;
             }
@@ -755,7 +900,7 @@ impl TmsApp {
         let (dot, text) = self.footer_status();
         p.circle_filled(pos2(rect.left() + 23.5, cy), 3.5, dot);
         p.text(pos2(rect.left() + 35.0, cy), Align2::LEFT_CENTER, text, font(11.5), TEXT_MUTED);
-        let version = format!("TIM Master Software v{} · Agendamento de MOS e Emissão de PR", env!("CARGO_PKG_VERSION"));
+        let version = format!("TIM Master Software v{} · {CREDIT}", env!("CARGO_PKG_VERSION"));
         p.text(pos2(rect.right() - 20.0, cy), Align2::RIGHT_CENTER, version, font(11.5), TEXT_MUTED);
     }
 
@@ -772,7 +917,11 @@ impl TmsApp {
             (Some((job, _)), ..) => {
                 let step = if self.step == 0 { "Iniciando".to_string() } else { format!("Etapa {}/{total}", self.step) };
                 // A execução é da outra aba: diz qual.
-                let other = (job == Job::Pr) != (self.tab == Tab::Pr);
+                let other = match self.shown_tab() {
+                    Tab::Mos => job != Job::Pipeline,
+                    Tab::Pr => job != Job::Pr,
+                    Tab::Vo | Tab::Backup => true,
+                };
                 let suffix = if other { format!(" · {}", name(job)) } else { String::new() };
                 (ACCENT, format!("Executando · {step}{suffix}"))
             }
@@ -792,9 +941,9 @@ impl TmsApp {
         let right = Rect::from_min_max(pos2(r.right() - rw, r.top()), r.max);
         let center = Rect::from_min_max(pos2(left.right() + GAP, r.top()), pos2(right.left() - GAP, r.bottom()));
         self.config_card(ui, left);
-        match self.tab {
-            Tab::Mos => self.mos_center(ui, center),
+        match self.shown_tab() {
             Tab::Pr => self.pr_center(ui, center),
+            _ => self.mos_center(ui, center),
         }
         self.log_card(ui, right);
     }
@@ -881,9 +1030,9 @@ impl TmsApp {
                     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                     ui.painter().rect_filled(line, CornerRadius::ZERO, BORDER_CARD);
                     ui.add_space(6.0);
-                    match self.tab {
+                    match self.shown_tab() {
                         Tab::Pr => self.pr.config_ui(ui),
-                        Tab::Mos => self.mos_config(ui),
+                        _ => self.mos_config(ui),
                     }
                 });
             });
@@ -1133,7 +1282,7 @@ impl TmsApp {
     fn modals(&mut self, ctx: &Context) {
         if let Some(m) = &self.modal {
             let mut close = false;
-            let color = if m.error { ERROR } else { SUCCESS };
+            let color = m.color;
             let resp = egui::Modal::new(egui::Id::unique("msg_modal")).frame(modal_frame()).show(ctx, |ui| {
                 ui.set_max_width(520.0);
                 modal_title(ui, &m.title, color);
@@ -1260,6 +1409,7 @@ impl TmsApp {
                         self.suppliers.clear();
                         self.push_supplier(String::new(), "WL", String::new());
                     }
+                    Tab::Vo | Tab::Backup => {}
                 }
                 self.confirm_clear = None;
             } else if no || resp.should_close() {
@@ -1272,10 +1422,10 @@ impl TmsApp {
             egui::Modal::new(egui::Id::unique("close_modal")).frame(modal_frame()).show(ctx, |ui| {
                 ui.set_max_width(480.0);
                 modal_title(ui, "Execução em andamento", WARNING);
-                modal_body(ui, "Fechar agora interrompe a execução em andamento (downloads, e-mails ou PR). Fechar mesmo assim?");
+                modal_body(ui, "Sair agora interrompe a execução em andamento (downloads, e-mails ou PR). Sair mesmo assim?");
                 ui.add_space(14.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    quit = modal_button(ui, "Fechar mesmo assim", Kind::Danger).clicked();
+                    quit = modal_button(ui, "Sair mesmo assim", Kind::Danger).clicked();
                     keep = modal_button(ui, "Continuar executando", Kind::Default).clicked();
                 });
             });
@@ -1285,6 +1435,10 @@ impl TmsApp {
             if quit {
                 self.confirm_close = false;
                 self.force_close = true;
+                // Pode estar escondida na bandeja: mostra para o eframe fechar normalmente.
+                if self.hwnd != 0 && !self.preview {
+                    crate::vo::sys::show_window(self.hwnd);
+                }
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         }
@@ -1302,6 +1456,9 @@ impl TmsApp {
     fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.drain_messages();
+        if let Some(vo) = &mut self.vo {
+            vo.refresh();
+        }
         if self.is_running() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -1319,35 +1476,20 @@ impl TmsApp {
             .exact_size(FOOTER_H)
             .frame(Frame::new().fill(BG_BAR))
             .show(ui, |ui| self.footer(ui));
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG_APP).inner_margin(Margin::same(GAP as i8)))
-            .show(ui, |ui| self.body(ui));
+        let shown = self.shown_tab();
+        egui::CentralPanel::default().frame(Frame::new().fill(BG_APP).inner_margin(Margin::same(GAP as i8))).show(ui, |ui| {
+            match (shown, self.vo.as_mut()) {
+                (Tab::Vo, Some(vo)) => vo.show(ui, Section::Vos),
+                (Tab::Backup, Some(vo)) => vo.show(ui, Section::Backup),
+                _ => self.body(ui),
+            }
+        });
 
         self.modals(&ctx);
+        if let Some(vo) = &mut self.vo {
+            vo.overlays(&ctx);
+        }
     }
-}
-
-fn modal_frame() -> Frame {
-    Frame::new()
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0, BORDER_CARD))
-        .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
-        .inner_margin(Margin::same(20))
-}
-
-fn modal_title(ui: &mut Ui, text: &str, color: Color32) {
-    ui.label(RichText::new(text).font(semibold(16.0)).color(color));
-    ui.add_space(4.0);
-}
-
-fn modal_body(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(font(13.0)).color(TEXT_BODY));
-}
-
-/// Botão dos diálogos: 32 de altura, no mínimo 96 de largura.
-fn modal_button(ui: &mut Ui, text: &str, kind: Kind) -> egui::Response {
-    let w = ui.painter().layout_no_wrap(text.to_owned(), medium(13.0), Color32::WHITE).size().x + 28.0;
-    theme::button(ui, text, kind, vec2(w.max(96.0).ceil(), FIELD_H), 13.0)
 }
 
 /// Botão pequeno do cabeçalho do log (altura 28, texto 12, 10 de cada lado).
