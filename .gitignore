@@ -1,0 +1,38 @@
+# Build
+/target/
+
+# Dados de teste (arquivos reais de negócio: ficam só na máquina local)
+/tests/fixtures/
+/tests/golden/
+
+# Planilhas, exports e saídas da ferramenta
+*.xlsx
+*.xlsm
+*.xlsb
+*.xls
+*.csv
+*.msg
+E2E Export/
+Emails/
+ISDP Prints/
+PR PO WSD/
+
+# Perfis do navegador, credenciais e estado local
+_browser_profile/
+_test_profile/
+.env
+.env.*
+*.creds*
+*.json.bak
+
+# Executáveis e pacotes
+*.exe
+*.pdb
+*.zip
+
+# Editor / sistema
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+__pycache__/
