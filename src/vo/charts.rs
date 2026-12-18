@@ -569,7 +569,7 @@ fn step_tip(ui: &Ui, i: usize, name: &str, s: &StepRow, lim: i64, over: bool) {
 
 // ---------------- suppliers ----------------
 
-/// "SIMPROTEL TELECOMUNICACOES LTDA" → "SIMPROTEL TELECOMUNICACOES".
+/// "EMPRESA EXEMPLO TELECOMUNICACOES LTDA" → "EMPRESA EXEMPLO TELECOMUNICACOES".
 fn supplier_short(name: &str) -> String {
     let mut s = name.split(" - ").next().unwrap_or(name).trim().to_string();
     for suffix in [" LTDA.", " LTDA", " Ltda", " ME", " S.A.", " SA", " EIRELI"] {

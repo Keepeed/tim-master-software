@@ -881,7 +881,7 @@ impl VoUi {
     }
 }
 
-/// "Copiado: 262073" for a moment at the bottom of the window, after any copy.
+/// "Copiado: 123456" for a moment at the bottom of the window, after any copy.
 fn copied_notice(ctx: &Context) {
     let Some((text, at)) = ctx.data(|d| d.get_temp::<(String, f64)>(Id::unique("vo-copied"))) else { return };
     let age = ctx.input(|i| i.time) - at;

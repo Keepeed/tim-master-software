@@ -17,7 +17,7 @@ Pasta: `C:\Users\g50055554\AppData\Local\Temp\claude\s\935351867143\scratchpad\v
 
 | O quê | Arquivo |
 |---|---|
-| Capturas do VOControl original (`--preview`, 1942×1230, tela 150%) | `vo-orig\painel.png`, `analises.png`, `backup.png`, `backup-bloqueado.png` (`VOCONTROL_PREVIEW_BLOCKED=1`), `ajustes.png`, `vo-262311-comvoce.png` e `vo-256164-concluida.png` (`VOCONTROL_PREVIEW_VO`) |
+| Capturas do VOControl original (`--preview`, 1942×1230, tela 150%) | `vo-orig\painel.png`, `analises.png`, `backup.png`, `backup-bloqueado.png` (`VOCONTROL_PREVIEW_BLOCKED=1`), `ajustes.png`, `vo-VO-A-comvoce.png` e `vo-VO-B-concluida.png` (`VOCONTROL_PREVIEW_VO`) |
 | Capturas do TMS `main` (sem argumentos, `TMS_BASE_DIR` vazio) | **Não capturadas.** O build do `main` caiu duas vezes: disco C: cheio e rustc com STATUS_STACK_BUFFER_OVERRUN / 0xc000026b. O script `shot_tms_orig.ps1` está pronto. As abas MOS/PR foram checadas pelos testes de layout do próprio TMS (§6). |
 | `cargo test` do TMS `main` | `tms-main-cargo-test.txt`: lib 54 ok + 2 ignorados; `golden.rs` 6 ok; `pr.rs` 14 ok; exit 0. |
 | `cargo test` da lógica de VOs original (testes unitários de `store`/`insight`) | `vo-orig-cargo-test.txt` |
@@ -59,14 +59,14 @@ Faixa do fluxo:
 | Nível 1 | 1 | 1 | PCM |
 | Nível 2 | 9 | 7 | PM |
 | Nível 3 | 0 | | TD |
-| Nível 4 | 0 | | Marcos Souza |
-| Nível 5 | 0 | | Flavio Carneiro |
-| Nível 6 | 0 | | Flavio Carneiro |
+| Nível 4 | 0 | | Aprovador Y |
+| Nível 5 | 0 | | Aprovador X |
+| Nível 6 | 0 | | Aprovador X |
 | Emissão de PR | 0 | | PR Specialist |
 | Geração de PO | 0 | | iBuy |
 | Concluídas | 77 | | últimos 30 dias |
 
-Na tabela (filtro Com você) há uma linha: 262311, SR-CTLL34, SIMPROTEL, N1 PCM, 2 d 20 h (atrasada), 2 d.
+Na tabela (filtro Com você) há uma linha: VO-A, SITE-A, Subcontratada A, N1 PCM, 2 d 20 h (atrasada), 2 d.
 
 Análises, período "Todo o histórico":
 
@@ -88,17 +88,17 @@ Subcontratadas:
 
 | Subcontratada | VOs | Mediana | No SLA |
 |---|---|---|---|
-| SIMPROTEL | 61 | 7,3 d | 100% |
-| Alliance Services Plus | 49 | 7,4 d | 100% |
+| Subcontratada A | 61 | 7,3 d | 100% |
+| Subcontratada B Plus | 49 | 7,4 d | 100% |
 
 Os períodos de 90 e 30 dias estão em `golden-vo\historico.txt`. Nos 30 dias: n = 116, counts [58, 10, 48].
 
-Detalhe da VO 262311 (aberta):
+Detalhe da VO VO-A (aberta):
 
 - Stepper em N1.
 - AGORA: "Aprovação nível 1 · PCM", "2 d 20 h · passou do SLA de 24 h", "2 d de 20 dias".
 
-Detalhe da VO 256164 (concluída):
+Detalhe da VO VO-B (concluída):
 
 - Stepper completo: N1 em 04/11, N2 em 06/11, N3 a Fim em 09/11.
 - RESULTADO: "Concluída em 09/11/2026 21:30", "13 d 4 h · dentro dos 20 dias", "Você: Agreed em 04/11/2026 16:08 (levou 5 h 7 min)".
@@ -350,10 +350,10 @@ Total do inventário: **79 itens**: 39 do lado VO (V1–V39), 11 de sistema (S1�
 | F1 | `cargo test` do crate integrado | **PASSA** | lib: 63 ok, 2 ignorados (abrem Chrome: `isdp::…busca_do_isdp…` e `pr::wsd::…lista_de_tarefas…`); `golden.rs`: 6 ok; `pr.rs`: 14 ok; `vo_logic.rs`: **39 ok**; exit 0. O `main` dá lib 54 + 2 ignorados, 6 e 14: a diferença de 9 na lib é só de testes novos (6 originais de `store`/`insight`, `vo::tests::preview_starts_no_robot` e 2 de `vo::tray`). Nenhum teste do TMS sumiu ou falhou. |
 | F2 | `tests/vo_logic.rs` com dados reais vs. golden do original | **PASSA** | `historico_real_igual_ao_original` e `exports_reais_iguais_ao_original` compararam de fato (sem "AVISO"): a lógica portada dá saída idêntica à original nas 150 VOs e nos 3 exports. |
 | F3 | Testes unitários originais de VO no crate (`vo::store::tests::*`, `vo::insight::tests::*`) e testes de layout do TMS (`aba_mos_*`, `aba_pr_*`, `janelas_de_confirmacao_*`, `execucao_em_andamento_*`, `cores_do_log`, `colunas_*`) | **PASSA** | `merged-cargo-test.txt` |
-| F4 | Painel: contagens (Com você 1 / Abertas 10 / Atrasadas 8 / Finalizadas 140), faixa do fluxo (N1 1 🏳1 PCM, N2 9 🏳7 PM, N3 0 TD, N4 0 Marcos Souza, N5/N6 0 Flavio Carneiro, PR 0 PR Specialist, PO 0 iBuy, Concluídas 77 "últimos 30 dias") e linha 262311 SR-CTLL34 SIMPROTEL N1 PCM "Você e mais 5" | **PASSA** | `fase2\shots\painel.png` × `baseline\vo-orig\painel.png`. "Na etapa"/"Desde a submissão" mostram 3 d em vez de 2 d 20 h / 2 d só porque a captura foi ~4 h depois (dependem de "agora"). |
-| F5 | Análises: 150; 10 em andamento; 89 (59%); 51 (34%); 6,9 d; 100% (89 de 89 em até 20 dias); 19 h · 179 decisões; semanas 26/10…14/12 (50 em 23/11, 3 em 14/12); No prazo 2 / Perto 0 / Atrasadas 8; histograma 13/68/7/1, "SLA 20 d · 0 acima (0%)"; N1 PCM 19 h 181 9 1🏳1; N2 PM 26 h 137 20 9🏳7; SIMPROTEL 61 7,3 d 100%; Alliance 49 7,4 d 100% | **PASSA** (todos iguais) | `fase2\shots\analises.png` |
-| F6 | Detalhe da VO 256164 (concluída): stepper 04/11, 06/11, 09/11…; "Concluída em 09/11/2026 21:30"; "13 d 4 h · dentro dos 20 dias"; "Agreed em 04/11/2026 16:08 (levou 5 h 7 min)"; dados da VO | **PASSA** (idêntico) | `fase2\shots\vo-256164.png` |
-| F7 | Detalhe da VO 262311 (com você): N1, "Aprovação nível 1 · PCM", lista "Com", "passou do SLA de 24 h", "de 20 dias", dados | **PASSA** (só os tempos andaram) | `fase2\shots\vo-262311.png` |
+| F4 | Painel: contagens (Com você 1 / Abertas 10 / Atrasadas 8 / Finalizadas 140), faixa do fluxo (N1 1 🏳1 PCM, N2 9 🏳7 PM, N3 0 TD, N4 0 Aprovador Y, N5/N6 0 Aprovador X, PR 0 PR Specialist, PO 0 iBuy, Concluídas 77 "últimos 30 dias") e linha VO-A SITE-A Subcontratada A N1 PCM "Você e mais 5" | **PASSA** | `fase2\shots\painel.png` × `baseline\vo-orig\painel.png`. "Na etapa"/"Desde a submissão" mostram 3 d em vez de 2 d 20 h / 2 d só porque a captura foi ~4 h depois (dependem de "agora"). |
+| F5 | Análises: 150; 10 em andamento; 89 (59%); 51 (34%); 6,9 d; 100% (89 de 89 em até 20 dias); 19 h · 179 decisões; semanas 26/10…14/12 (50 em 23/11, 3 em 14/12); No prazo 2 / Perto 0 / Atrasadas 8; histograma 13/68/7/1, "SLA 20 d · 0 acima (0%)"; N1 PCM 19 h 181 9 1🏳1; N2 PM 26 h 137 20 9🏳7; Subcontratada A 61 7,3 d 100%; Alliance 49 7,4 d 100% | **PASSA** (todos iguais) | `fase2\shots\analises.png` |
+| F6 | Detalhe da VO VO-B (concluída): stepper 04/11, 06/11, 09/11…; "Concluída em 09/11/2026 21:30"; "13 d 4 h · dentro dos 20 dias"; "Agreed em 04/11/2026 16:08 (levou 5 h 7 min)"; dados da VO | **PASSA** (idêntico) | `fase2\shots\vo-VO-B.png` |
+| F7 | Detalhe da VO VO-A (com você): N1, "Aprovação nível 1 · PCM", lista "Com", "passou do SLA de 24 h", "de 20 dias", dados | **PASSA** (só os tempos andaram) | `fase2\shots\vo-VO-A.png` |
 | F8 | Confirmação de exclusão (`VOCONTROL_PREVIEW_CONFIRM`), mesmos textos e botões Cancelar/Excluir | **PASSA** | `fase2\shots\painel-confirm.png`. A captura usou `CONFIRM=1`, que no original e no merge é uma lista de nºs: por isso aparece "VO 1". |
 | F9 | Backup: "Backup em dia", contagem, planilha `OnlyVOsResume_GBB_Ultimate_Version.xlsm` "A cada 1 h" "Enviada 11/12 14:26", blocos 1/0/0, "Prévia: o backup não roda nesta janela." | **PASSA** | `fase2\shots\backup.png`. Com o exe das 14:13, `VOCONTROL_PREVIEW_PAGE=backup` abria a aba **Emissão de PR**. Corrigido no build das 14:19. |
 | F10 | Backup bloqueado (`VOCONTROL_PREVIEW_BLOCKED=1`): faixa "O Backup Robot separado ainda está aberto…", "Backup em espera / Feche o Backup Robot separado", ⚠ nas abas Backup e Controle de VOs | **PASSA** | `fase2\shots\backup-bloqueado.png` |
